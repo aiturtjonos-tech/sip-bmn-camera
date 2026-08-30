@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  >
+
+  <title>SIP-BMN Camera Scanner</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: Arial, sans-serif;
+      background: #f5f7fa;
+      color: #222;
+    }
+
+    .container {
+      max-width: 520px;
+      margin: auto;
+    }
+
+    h1 {
+      text-align: center;
+      margin-bottom: 10px;
+    }
+
+    .status {
+      text-align: center;
+      padding: 12px;
+      margin-bottom: 15px;
+      background: white;
+      border-radius: 10px;
+    }
+
+    #reader {
+      width: 100%;
+      background: white;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .buttons {
+      display: flex;
+      gap: 10px;
+      margin-top: 15px;
+    }
+
+    button,
+    label {
+      flex: 1;
+      padding: 13px;
+      border: 0;
+      border-radius: 8px;
+      background: #3157c8;
+      color: white;
+      font-size: 15px;
+      text-align: center;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      background: #666;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .result {
+      margin-top: 15px;
+      padding: 15px;
+      background: white;
+      border-radius: 10px;
+      word-break: break-word;
+    }
+
+    video {
+      width: 100%;
+      max-height: 420px;
+      object-fit: cover;
+      background: black;
+      border-radius: 10px;
+    }
+
+    canvas {
+      display: none;
+    }
+
+    #photoArea {
+      display: none;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <h1>SIP-BMN Camera Scanner</h1>
+
+  <div id="status" class="status">
+    Menyiapkan kamera...
+  </div>
+
+  <!-- QR SCANNER -->
+  <div id="qrArea">
+
+    <div id="reader"></div>
+
+    <div class="buttons">
+
+      <label>
+        Pilih Gambar QR
+        <input
+          type="file"
+          id="qrFile"
+          accept="image/*"
+        >
+      </label>
+
+      <button
+        class="secondary"
+        onclick="closeScanner()"
+      >
+        Tutup
+      </button>
+
+    </div>
+
+  </div>
+
+  <!-- PHOTO CAMERA -->
+  <div id="photoArea">
+
+    <video
+      id="photoVideo"
+      autoplay
+      playsinline
+    ></video>
+
+    <canvas id="photoCanvas"></canvas>
+
+    <div class="buttons">
+
+      <button onclick="takePhoto()">
+        Ambil Foto
+      </button>
+
+      <label>
+        Pilih Foto
+        <input
+          type="file"
+          id="photoFile"
+          accept="image/*"
+        >
+      </label>
+
+    </div>
+
+    <div class="buttons">
+
+      <button
+        class="secondary"
+        onclick="closeScanner()"
+      >
+        Tutup
+      </button>
+
+    </div>
+
+  </div>
+
+  <div
+    id="result"
+    class="result"
+    style="display:none"
+  ></div>
+
+</div>
+
+<script>
+
+  const params =
+    new URLSearchParams(window.location.search);
+
+  const mode =
+    params.get("mode") || "qr";
+
+  const target =
+    params.get("target") || "";
+
+  const token =
+    params.get("token") || "";
+
+  let scanner = null;
+  let photoStream = null;
+
+  function setStatus(text) {
+    document.getElementById("status").textContent = text;
+  }
+
+  function sendMessage(data) {
+
+    if (!window.opener) {
+      console.warn(
+        "Window opener tidak ditemukan."
+      );
+      return;
+    }
+
+    window.opener.postMessage(
+      {
+        source: "sip-bmn-camera",
+        token: token,
+        ...data
+      },
+      "*"
+    );
+  }
+
+  /* =========================
+     QR CAMERA
+  ========================= */
+
+  async function startQrScanner() {
+
+    setStatus("Meminta akses kamera...");
+
+    scanner =
+      new Html5Qrcode("reader");
+
+    try {
+
+      await scanner.start(
+        {
+          facingMode: "environment"
+        },
+        {
+          fps: 10,
+          qrbox: {
+            width: 250,
+            height: 250
+          }
+        },
+
+        function(decodedText) {
+
+          setStatus(
+            "QR berhasil dibaca."
+          );
+
+          sendMessage({
+            type: "qr-result",
+            target: target,
+            value: decodedText
+          });
+
+          setTimeout(
+            closeScanner,
+            300
+          );
+        },
+
+        function(errorMessage) {
+          // QR belum ditemukan.
+        }
+      );
+
+      setStatus(
+        "Kamera aktif. Arahkan kamera ke QR."
+      );
+
+    } catch (error) {
+
+      console.error(error);
+
+      setStatus(
+        "Kamera tidak dapat digunakan. " +
+        "Anda dapat memilih gambar QR."
+      );
+    }
+  }
+
+
+  /* =========================
+     QR FILE
+  ========================= */
+
+  document
+    .getElementById("qrFile")
+    .addEventListener(
+      "change",
+      async function() {
+
+        const file =
+          this.files && this.files[0];
+
+        if (!file) return;
+
+        setStatus(
+          "Membaca gambar QR..."
+        );
+
+        const imageScanner =
+          new Html5Qrcode(
+            "reader"
+          );
+
+        try {
+
+          const result =
+            await imageScanner.scanFile(
+              file,
+              true
+            );
+
+          sendMessage({
+            type: "qr-result",
+            target: target,
+            value: result
+          });
+
+          setStatus(
+            "QR berhasil dibaca."
+          );
+
+          setTimeout(
+            closeScanner,
+            300
+          );
+
+        } catch (error) {
+
+          console.error(error);
+
+          setStatus(
+            "QR tidak ditemukan pada gambar."
+          );
+
+        } finally {
+
+          try {
+            await imageScanner.clear();
+          } catch (e) {}
+
+        }
+      }
+    );
+
+
+  /* =========================
+     PHOTO CAMERA
+  ========================= */
+
+  async function startPhotoCamera() {
+
+    document.getElementById(
+      "qrArea"
+    ).style.display = "none";
+
+    document.getElementById(
+      "photoArea"
+    ).style.display = "block";
+
+    setStatus(
+      "Meminta akses kamera..."
+    );
+
+    try {
+
+      photoStream =
+        await navigator.mediaDevices.getUserMedia(
+          {
+            video: {
+              facingMode: {
+                ideal: "environment"
+              }
+            }
+          }
+        );
+
+      const video =
+        document.getElementById(
+          "photoVideo"
+        );
+
+      video.srcObject =
+        photoStream;
+
+      setStatus(
+        "Kamera siap. Ambil foto."
+      );
+
+    } catch (error) {
+
+      console.error(error);
+
+      setStatus(
+        "Kamera tidak tersedia. " +
+        "Gunakan pilihan foto."
+      );
+    }
+  }
+
+
+  /* =========================
+     TAKE PHOTO
+  ========================= */
+
+  function takePhoto() {
+
+    const video =
+      document.getElementById(
+        "photoVideo"
+      );
+
+    if (
+      !photoStream ||
+      !video.videoWidth
+    ) {
+
+      setStatus(
+        "Kamera belum siap."
+      );
+
+      return;
+    }
+
+    const canvas =
+      document.getElementById(
+        "photoCanvas"
+      );
+
+    const maxWidth = 1280;
+
+    const scale =
+      Math.min(
+        1,
+        maxWidth /
+        video.videoWidth
+      );
+
+    canvas.width =
+      Math.round(
+        video.videoWidth * scale
+      );
+
+    canvas.height =
+      Math.round(
+        video.videoHeight * scale
+      );
+
+    const ctx =
+      canvas.getContext("2d");
+
+    ctx.drawImage(
+      video,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+
+    const dataUrl =
+      canvas.toDataURL(
+        "image/jpeg",
+        0.88
+      );
+
+    sendMessage({
+      type: "photo-result",
+      target: target,
+      dataUrl: dataUrl
+    });
+
+    setStatus(
+      "Foto berhasil diambil."
+    );
+
+    setTimeout(
+      closeScanner,
+      300
+    );
+  }
+
+
+  /* =========================
+     PHOTO FILE
+  ========================= */
+
+  document
+    .getElementById("photoFile")
+    .addEventListener(
+      "change",
+      function() {
+
+        const file =
+          this.files && this.files[0];
+
+        if (!file) return;
+
+        const reader =
+          new FileReader();
+
+        reader.onload =
+          function(event) {
+
+            sendMessage({
+              type: "photo-result",
+              target: target,
+              dataUrl:
+                String(
+                  event.target.result
+                )
+            });
+
+            setStatus(
+              "Foto berhasil dipilih."
+            );
+
+            setTimeout(
+              closeScanner,
+              300
+            );
+          };
+
+        reader.readAsDataURL(file);
+      }
+    );
+
+
+  /* =========================
+     CLOSE
+  ========================= */
+
+  async function closeScanner() {
+
+    try {
+
+      if (scanner) {
+        await scanner.stop();
+        await scanner.clear();
+        scanner = null;
+      }
+
+    } catch (e) {}
+
+    if (photoStream) {
+
+      photoStream
+        .getTracks()
+        .forEach(
+          function(track) {
+            try {
+              track.stop();
+            } catch (e) {}
+          }
+        );
+
+      photoStream = null;
+    }
+
+    try {
+      window.close();
+    } catch (e) {}
+  }
+
+
+  /* =========================
+     INITIALIZE
+  ========================= */
+
+  if (mode === "photo") {
+
+    document.title =
+      "SIP-BMN — Ambil Foto";
+
+    startPhotoCamera();
+
+  } else {
+
+    document.title =
+      "SIP-BMN — Scan QR";
+
+    startQrScanner();
+  }
+
+</script>
+
+</body>
+</html>
